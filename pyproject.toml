@@ -2,7 +2,7 @@
 name = "kernelkit-workspace"
 version = "0"
 dependencies = [
-    "scikit-build-core==1.1.2",
+    "scikit-build-core==1.2.0",
     "kernelkit-pytorch",
     "torch>=2.13",
 ]
@@ -83,10 +83,10 @@ dev = [
     "numpy",
     "pytest",
     "pytest-benchmark",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "pyrefly",
     "prek",
-    "scikit-build-core==1.1.2",
+    "scikit-build-core==1.2.0",
     "cmake==4.5.1",
     "ninja",
 ]
