@@ -6,8 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.0.1] - 2026-12-21
+
 ### Added
 
 - `kernelkit.pairwise_l1`: pairwise L1 distances within each item, `torch.cdist(x, x, p=1)`, with its backward, on CUDA, ROCm and CPU.
 
-[Unreleased]: https://github.com/vhrabar/kernelkit-pytorch
+[Unreleased]: https://github.com/vhrabar/kernelkit-pytorch/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/vhrabar/kernelkit-pytorch/releases/tag/v0.0.1
