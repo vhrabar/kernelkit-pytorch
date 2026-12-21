@@ -11,12 +11,14 @@ on:
     branches: [main]
     paths:
       - 'packages/kernelkit-pytorch/pyproject.toml'
+  # Manual start, for when the push-triggered run gets stuck; an already tagged version is skipped
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release
+  group: release-main
   cancel-in-progress: false
 
 jobs:
