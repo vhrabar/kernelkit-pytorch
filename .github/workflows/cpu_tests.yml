@@ -1,0 +1,45 @@
+name: CPU Tests
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: pytest (${{ matrix.os }}, py${{ matrix.python }}, ${{ matrix.torch }})
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+        python: ["3.12", "3.13", "3.14"]
+        torch: [cpu, cpu-newest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # uv package manager
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      # CPU-only build
+      - name: Sync (CPU torch + build + dev tools)
+        run: uv sync --no-default-groups --group dev --group ${{ matrix.torch }}
+
+      - name: Run tests
+        run: uv run --no-sync pytest tests/

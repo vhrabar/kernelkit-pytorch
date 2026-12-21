@@ -1,0 +1,511 @@
+name: Build Release Wheels
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PACKAGE: kernelkit-pytorch
+  PKG_DIR: packages/kernelkit-pytorch
+  CUDA_VERSION: "12.9.1"
+  BUILD_PYTHON_TAG: cp312-cp312
+  BUILD_PYTHON: "3.12"
+  TORCH_INDEX: https://download.pytorch.org/whl/cu132
+  ROCM_VERSION: "10.0.0"
+  ROCM_TORCH_INDEX: https://download.pytorch.org/whl/rocm10.0
+  WIN_ARM64_CUDA_VERSION: "13.4"
+  WIN_ARM64_TORCH_INDEX: https://pypi.nvidia.com/nvtorch_oot/
+  PIP_RETRIES: "5"
+  PIP_TIMEOUT: "60"
+  PIP_RESUME_RETRIES: "5"
+
+jobs:
+  # Fail fast on a tag that does not match the packaged version, before an hour of wheel builds
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check tag against project.version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("packages/kernelkit-pytorch/pyproject.toml").read_text())["project"]["version"])')"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ github.event_name }}" != "release" ]; then
+            echo "::notice::manual run, skipping the tag check (version ${VERSION})"
+            exit 0
+          fi
+          if [ "$TAG" != "v${VERSION}" ]; then
+            echo "::error::release tag '$TAG' does not match project.version '$VERSION' in packages/kernelkit-pytorch/pyproject.toml"
+            exit 1
+          fi
+
+  # Source distribution
+  sdist:
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install build dependencies
+        run: uv sync --package kernelkit-pytorch --no-dev --group build --no-install-workspace
+
+      - name: Build sdist
+        run: uv build --package "${PACKAGE}" --sdist --out-dir dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  # Linux wheels (x86_64 + aarch64)
+  linux-wheels:
+    needs: [verify]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            container: quay.io/pypa/manylinux_2_28_x86_64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    env:
+      CC: /opt/rh/gcc-toolset-14/root/usr/bin/gcc
+      CXX: /opt/rh/gcc-toolset-14/root/usr/bin/g++
+      CUDAHOSTCXX: /opt/rh/gcc-toolset-14/root/usr/bin/g++
+    steps:
+      - uses: actions/checkout@v7
+
+      # The toolkit action runs its installer through sudo, which the manylinux image does not ship.
+      - name: Install sudo and host compiler
+        run: |
+          dnf -y install sudo binutils gcc-toolset-14-gcc gcc-toolset-14-gcc-c++
+          mkdir -p /var/tmp/cuda-runfile
+
+      # TODO: return to Jimver/cudatollkit once the PR is merged to teh upstream
+      - name: Install CUDA toolkit
+        id: cuda-toolkit
+        uses: vhrabar/cuda-toolkit@temp
+        with:
+          cuda: ${{ env.CUDA_VERSION }}
+          method: local
+          linux-local-args: '["--toolkit", "--tmpdir=/var/tmp/cuda-runfile"]'
+          use-github-cache: false
+          log-file-suffix: "${{ matrix.arch }}.txt"
+
+      - name: Install ROCm
+        if: matrix.arch == 'x86_64'
+        uses: vhrabar/rocm-toolkit@v1.2.1
+        with:
+          version: ${{ env.ROCM_VERSION }}
+          gfx: gfx90a,gfx942,gfx950,gfx1100,gfx1201
+
+      - name: Verify the ROCm compiler
+        if: matrix.arch == 'x86_64'
+        run: hipcc --version
+
+      - name: Build wheel
+        env:
+          CUDA_HOME: ${{ steps.cuda-toolkit.outputs.CUDA_PATH }}
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        run: |
+          export PATH="/opt/python/${{ env.BUILD_PYTHON_TAG }}/bin:${PATH}"
+          nvcc --version
+          "$CXX" --version
+          python -m pip install --upgrade pip
+          # CUDA-enabled torch used only to compile against (no build isolation). The spec comes from
+          # ${PKG_DIR}/pyproject.toml [project].dependencies, so the wheel is built against the torch minor it declares.
+          torch_req="$(python -c 'import pathlib, tomllib; print(next(d for d in tomllib.loads(pathlib.Path("'"${PKG_DIR}"'/pyproject.toml").read_text())["project"]["dependencies"] if d.startswith("torch")))')"
+          python -m pip install --index-url "${TORCH_INDEX}" "${torch_req}"
+          # Build backend pin comes from ${PKG_DIR}/pyproject.toml [build-system].requires,
+          # so --no-isolation installs exactly what the project asks for.
+          build_reqs="$(python -c 'import pathlib, tomllib; print(" ".join(tomllib.loads(pathlib.Path("'"${PKG_DIR}"'/pyproject.toml").read_text())["build-system"]["requires"]))')"
+          python -m pip install ${build_reqs} cmake ninja build auditwheel
+          python -m build --wheel --no-isolation "${PKG_DIR}" --outdir dist_raw
+
+      - name: Repair wheel (retag manylinux, do not vendor torch/cuda)
+        run: |
+          export PATH="/opt/python/${{ env.BUILD_PYTHON_TAG }}/bin:${PATH}"
+          auditwheel repair dist_raw/*.whl --wheel-dir dist \
+            --exclude 'libtorch*.so*' \
+            --exclude 'libc10*.so*' \
+            --exclude 'libcudart.so*' \
+            --exclude 'libcublas*.so*' \
+            --exclude 'libcuda.so*' \
+            --exclude 'libnvToolsExt.so*' \
+            --exclude 'libamdhip64*.so*' \
+            --exclude 'libhiprtc*.so*'
+
+      - name: Check CUDA linkage
+        run: |
+          export PATH="/opt/python/${{ env.BUILD_PYTHON_TAG }}/bin:${PATH}"
+          scripts/check_cuda_linkage.sh dist/*.whl
+
+      - name: Check ROCm linkage and the embedded images
+        if: matrix.arch == 'x86_64'
+        run: |
+          export PATH="/opt/python/${{ env.BUILD_PYTHON_TAG }}/bin:${PATH}"
+          scripts/check_rocm_linkage.sh dist/*.whl gfx90a,gfx942,gfx950,gfx1100,gfx1201,gfx10-3-generic,gfx11-generic,gfx12-generic
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-linux-${{ matrix.arch }}
+          path: dist/*.whl
+
+  # Install the Linux x86_64 and the macOS wheel next to a CPU-only torch and check the kernels registered. Two
+  # more axes: every supported interpreter, which is what proves a single py3-none wheel loads on all of them, and
+  # both ends of the declared torch range, which is what proves the stable ABI holds. On Linux this is also the
+  # setup where a CUDA-linked _C used to fail at import (libc10_cuda.so missing).
+  smoke-test-cpu:
+    needs: [linux-wheels, macos-wheel]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+        python: ["3.12", "3.13", "3.14"]
+        torch: [floor, newest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ runner.os == 'macOS' && 'wheels-macos-arm64' || 'wheels-linux-x86_64' }}
+          path: dist
+
+      - name: Install wheel with CPU-only torch
+        env:
+          TORCH_AXIS: ${{ matrix.torch }}
+        run: |
+          # The spec comes from ${PKG_DIR}/pyproject.toml, so the floor is not duplicated here: "newest" takes the
+          # declared range as-is, "floor" pins its lower bound exactly.
+          torch_req="$(python "${GITHUB_WORKSPACE}/scripts/torch_req.py")"
+          echo "installing ${torch_req}"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "${torch_req}"
+          python -m pip install --no-index --find-links dist "${PACKAGE}"
+
+      - name: Import and check the CPU kernels registered
+        # Run outside the checkout so the source tree does not shadow the installed package.
+        working-directory: ${{ runner.temp }}
+        run: |
+          python - <<'EOF'
+          import torch
+          import kernelkit
+
+          assert torch.version.cuda is None, torch.version.cuda
+          for op in kernelkit._cmake_ops._OPS:
+              assert torch._C._dispatch_has_kernel_for_dispatch_key(f"kernelkit::{op}", "CPU"), op
+          print("kernelkit", kernelkit.__version__, "OK on torch", torch.__version__)
+          EOF
+
+  smoke-test-cuda-load:
+    needs: [linux-wheels]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # cu129 only carries torch 2.13, the floor; cu132 takes the newest.
+          - index: cu129
+            cuda_major: "12"
+            torch: floor
+          - index: cu132
+            cuda_major: "13"
+            torch: newest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.BUILD_PYTHON }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheels-linux-x86_64
+          path: dist
+
+      - name: Install wheel with a CUDA ${{ matrix.cuda_major }} torch
+        env:
+          TORCH_AXIS: ${{ matrix.torch }}
+        run: |
+          torch_req="$(python "${GITHUB_WORKSPACE}/scripts/torch_req.py")"
+          echo "installing ${torch_req} from ${{ matrix.index }}"
+          python -m pip install --index-url "https://download.pytorch.org/whl/${{ matrix.index }}" "${torch_req}"
+          python -m pip install --no-index --find-links dist "${PACKAGE}"
+
+      - name: Import and check the CUDA kernels registered
+        working-directory: ${{ runner.temp }}
+        run: |
+          python - <<'EOF'
+          import torch
+          import kernelkit
+
+          assert torch.version.cuda.split(".")[0] == "${{ matrix.cuda_major }}", torch.version.cuda
+          for op in kernelkit._cmake_ops._OPS:
+              assert torch._C._dispatch_has_kernel_for_dispatch_key(f"kernelkit::{op}", "CUDA"), op
+          print("kernelkit", kernelkit.__version__, "loads its CUDA kernels on torch", torch.__version__)
+          EOF
+
+  smoke-test-rocm-load:
+    needs: [linux-wheels]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          # uv 0.14 rejects AMD's rocm-sdk-core wheel for its "amdclang++" script name
+          version: "0.13.17"
+          python-version: ${{ env.BUILD_PYTHON }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheels-linux-x86_64
+          path: dist
+
+      - name: Install wheel with a ROCm 10 torch
+        run: |
+          uv venv rocm-env --python "${BUILD_PYTHON}"
+          echo 'rocm[libraries]==10.0.*' > rocm-override.txt
+          uv pip install --python rocm-env --index "${ROCM_TORCH_INDEX}" --override rocm-override.txt torch
+          uv pip install --python rocm-env --no-deps dist/kernelkit_pytorch-*.whl
+
+      - name: Import and check the ROCm kernels registered
+        working-directory: ${{ runner.temp }}
+        run: |
+          "${GITHUB_WORKSPACE}/rocm-env/bin/python" - <<'EOF'
+          import torch
+          import kernelkit
+
+          assert torch.version.hip, torch.version.hip
+          assert torch.version.rocm.split(".")[0] == "10", torch.version.rocm
+          for op in kernelkit._cmake_ops._OPS:
+              assert torch._C._dispatch_has_kernel_for_dispatch_key(f"kernelkit::{op}", "CUDA"), op
+          print("kernelkit", kernelkit.__version__, "registers its ROCm kernels on torch", torch.__version__)
+          EOF
+
+  # Windows wheel (amd64)
+  windows-amd64-wheel:
+    needs: [verify]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.BUILD_PYTHON }}
+
+      # TODO: return to Jimver/cudatollkit once the PR is merged to teh upstream
+      - name: Install CUDA toolkit
+        id: cuda-toolkit
+        uses: vhrabar/cuda-toolkit@temp
+        with:
+          cuda: ${{ env.CUDA_VERSION }}
+          method: local
+          use-github-cache: false
+
+      - name: Verify CUDA CRT headers
+        shell: cmd
+        run: dir "%CUDA_PATH%\include\crt"
+
+      - name: Build wheel
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        run: |
+          python -m pip install --upgrade pip
+          $torchReq = python -c "import pathlib, tomllib; print(next(d for d in tomllib.loads(pathlib.Path('${env:PKG_DIR}/pyproject.toml').read_text())['project']['dependencies'] if d.startswith('torch')))"
+          python -m pip install --index-url "${env:TORCH_INDEX}" "$torchReq"
+          $buildReqs = python -c "import pathlib, tomllib; print(' '.join(tomllib.loads(pathlib.Path('${env:PKG_DIR}/pyproject.toml').read_text())['build-system']['requires']))"
+          python -m pip install $buildReqs.Split() cmake ninja build
+          python -m build --wheel --no-isolation "${env:PKG_DIR}" --outdir dist
+
+      - name: Import and check the CUDA kernels registered
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install --no-index --find-links "${env:GITHUB_WORKSPACE}/dist" "${env:PACKAGE}"
+          @'
+          import torch
+          import kernelkit
+
+          assert torch.version.cuda.split(".")[0] == "13", torch.version.cuda
+          for op in kernelkit._cmake_ops._OPS:
+              assert torch._C._dispatch_has_kernel_for_dispatch_key(f"kernelkit::{op}", "CUDA"), op
+          print("kernelkit", kernelkit.__version__, "loads its CUDA kernels on torch", torch.__version__)
+          '@ | python -
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-windows-amd64
+          path: dist/*.whl
+
+  # Windows wheel (arm64)
+  windows-arm64-wheel:
+    needs: [verify]
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.BUILD_PYTHON }}
+          architecture: arm64
+
+      # TODO: return to Jimver/cudatollkit once the PR is merged to teh upstream
+      - name: Install CUDA toolkit
+        id: cuda-toolkit
+        timeout-minutes: 25
+        uses: vhrabar/cuda-toolkit@temp
+        with:
+          cuda: ${{ env.WIN_ARM64_CUDA_VERSION }}
+          method: local
+          # Only what the build needs: installing every component hung on windows-11-arm for over 30 minutes
+          sub-packages: '["nvcc", "nvvm", "crt", "cudart", "thrust", "visual_studio_integration"]'
+          use-github-cache: false
+          log-file-suffix: "windows-arm64.txt"
+
+      - name: Verify CUDA CRT headers
+        shell: cmd
+        run: dir "%CUDA_PATH%\include\crt"
+
+      - name: Build wheel
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        run: |
+          python -m pip install --upgrade pip
+          # NVIDIA's index carries torch only, so its dependencies still come from PyPI, which has no win_arm64 torch
+          $torchReq = python -c "import pathlib, tomllib; print(next(d for d in tomllib.loads(pathlib.Path('${env:PKG_DIR}/pyproject.toml').read_text())['project']['dependencies'] if d.startswith('torch')))"
+          python -m pip install --extra-index-url "${env:WIN_ARM64_TORCH_INDEX}" "$torchReq"
+          $buildReqs = python -c "import pathlib, tomllib; print(' '.join(tomllib.loads(pathlib.Path('${env:PKG_DIR}/pyproject.toml').read_text())['build-system']['requires']))"
+          python -m pip install $buildReqs.Split() cmake ninja build
+          python -m build --wheel --no-isolation "${env:PKG_DIR}" --outdir dist
+
+      - name: Import and check the CUDA kernels registered
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install --no-index --find-links "${env:GITHUB_WORKSPACE}/dist" "${env:PACKAGE}"
+          @'
+          import torch
+          import kernelkit
+
+          assert torch.version.cuda.split(".")[0] == "13", torch.version.cuda
+          for op in kernelkit._cmake_ops._OPS:
+              assert torch._C._dispatch_has_kernel_for_dispatch_key(f"kernelkit::{op}", "CUDA"), op
+          print("kernelkit", kernelkit.__version__, "loads its CUDA kernels on torch", torch.__version__)
+          '@ | python -
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-windows-arm64
+          path: dist/*.whl
+
+  # macOS wheel (Apple Silicon).
+  macos-wheel:
+    needs: [verify]
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.BUILD_PYTHON }}
+
+      - name: Build wheel
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "3"
+        run: |
+          python -m pip install --upgrade pip
+          torch_req="$(python -c 'import pathlib, tomllib; print(next(d for d in tomllib.loads(pathlib.Path("'"${PKG_DIR}"'/pyproject.toml").read_text())["project"]["dependencies"] if d.startswith("torch")))')"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "${torch_req}"
+          build_reqs="$(python -c 'import pathlib, tomllib; print(" ".join(tomllib.loads(pathlib.Path("'"${PKG_DIR}"'/pyproject.toml").read_text())["build-system"]["requires"]))')"
+          python -m pip install ${build_reqs} cmake ninja build
+          python -m build --wheel --no-isolation "${PKG_DIR}" --outdir dist \
+            -C cmake.define.KERNELKIT_CUDA=OFF -C cmake.define.KERNELKIT_ROCM=OFF
+
+      - name: Check the wheel tag, linkage and minimum macOS
+        run: |
+          wheel="$(ls dist/*.whl)"
+          case "$wheel" in
+            *-py3-none-macosx_14_0_arm64.whl) ;;
+            *) echo "::error::unexpected wheel name ${wheel}"; exit 1 ;;
+          esac
+          unzip -q -d wheel_tree "$wheel"
+          lib=wheel_tree/kernelkit/_C.so
+          otool -L "$lib"
+          # The library's own install name, torch's libraries through the rpath, and the system's
+          extra="$(otool -L "$lib" | tail -n +2 | awk '{print $1}' \
+            | grep -vE '^(@rpath/_C\.so|@rpath/lib(torch|c10)[^/]*\.dylib|/usr/lib/.*|/System/Library/.*)$' || true)"
+          if [ -n "$extra" ]; then
+            echo "::error::_C.so links libraries neither torch nor macOS provides: ${extra}"
+            exit 1
+          fi
+          rpaths="$(otool -l "$lib" | awk '/cmd LC_RPATH/ {getline; getline; print $2}')"
+          echo "rpaths: ${rpaths}"
+          if [ "$rpaths" != "@loader_path/../torch/lib" ]; then
+            echo "::error::_C.so should have the one rpath @loader_path/../torch/lib, has: ${rpaths}"
+            exit 1
+          fi
+          minos="$(otool -l "$lib" | awk '/cmd LC_BUILD_VERSION/ {found = 1} found && $1 == "minos" {print $2; exit}')"
+          if [ "$minos" != "14.0" ]; then
+            echo "::error::_C.so needs macOS ${minos}, expected 14.0"
+            exit 1
+          fi
+
+      - name: Import and check the CPU kernels registered
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install --no-index --find-links "${GITHUB_WORKSPACE}/dist" "${PACKAGE}"
+          python - <<'EOF'
+          import torch
+          import kernelkit
+
+          for op in kernelkit._cmake_ops._OPS:
+              assert torch._C._dispatch_has_kernel_for_dispatch_key(f"kernelkit::{op}", "CPU"), op
+          print("kernelkit", kernelkit.__version__, "loads its CPU kernels on torch", torch.__version__)
+          EOF
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-macos-arm64
+          path: dist/*.whl
+
+  # Attach every artifact to the GitHub Release
+  attach-to-release:
+    if: github.event_name == 'release'
+    needs: [sdist, linux-wheels, smoke-test-cpu, smoke-test-cuda-load, smoke-test-rocm-load, windows-amd64-wheel, windows-arm64-wheel, macos-wheel]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber --repo "${{ github.repository }}"

@@ -1,0 +1,86 @@
+[project]
+name = "kernelkit-pytorch"
+version = "0.0.1"
+description = "Missing and faster kernels for PyTorch on CUDA, ROCm and CPU."
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [
+    { name = "Vedran Hrabar", email = "vedran.hrabar@outlook.com" },
+]
+license = "MIT AND BSD-3-Clause"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
+keywords = [
+    "cuda",
+    "rocm",
+    "hip",
+    "gpu",
+    "pytorch",
+    "kernels",
+    "operators",
+    "deep-learning",
+]
+
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+
+    "Environment :: GPU",
+    "Environment :: GPU :: NVIDIA CUDA",
+    "Environment :: GPU :: NVIDIA CUDA :: 12",
+    "Environment :: GPU :: NVIDIA CUDA :: 13",
+
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+
+    "Typing :: Typed",
+]
+
+dependencies = [
+    "torch>=2.13",
+]
+
+[project.urls]
+Homepage = "https://github.com/vhrabar/kernelkit-pytorch"
+Source = "https://github.com/vhrabar/kernelkit-pytorch"
+Documentation =  "https://kernelkit-pytorch.readthedocs.io/en/latest/"
+Changelog = "https://github.com/vhrabar/kernelkit-pytorch/blob/main/CHANGELOG.md"
+"Bug Tracker" = "https://github.com/vhrabar/kernelkit-pytorch/issues"
+
+
+[build-system]
+requires = ["scikit-build-core==1.1.2"]
+build-backend = "scikit_build_core.build"
+
+
+[dependency-groups]
+build = ["scikit-build-core==1.1.2", "cmake", "ninja"]
+
+
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.27"
+build-dir = "build/{wheel_tag}"
+
+wheel.py-api = "py3"
+
+wheel.packages = ["torch-ext/kernelkit"]
+editable.rebuild = true

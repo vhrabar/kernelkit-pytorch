@@ -1,0 +1,105 @@
+name: Lint and Static Checks
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # uv packlage manager
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      # install dev tools
+      - name: Install dev dependencies
+        run: uv sync --no-install-project --no-install-workspace --no-default-groups --group dev --group cpu
+
+     # run formatters and linters; scripts/lint.sh is shared with the .run/ configurations
+      - name: Ruff format
+        run: scripts/lint.sh ruff-format
+
+      - name: Ruff lint
+        run: scripts/lint.sh ruff-check
+
+      # Pyrefly static type checker
+      - name: Pyrefly
+        run: scripts/lint.sh pyrefly
+
+  # The release workflows read and rewrite CHANGELOG.md, so it has to stay in keep-a-changelog format.
+  changelog:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # uv package manager
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Verify CHANGELOG.md
+        run: uvx --from python-kacl==0.7.3 kacl-cli verify
+
+      - name: Require changelog notes if this PR bumps the version
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          BASE_VERSION="$(git show origin/main:packages/kernelkit-pytorch/pyproject.toml | python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])')"
+          HEAD_VERSION="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("packages/kernelkit-pytorch/pyproject.toml").read_text())["project"]["version"])')"
+          if [ "$BASE_VERSION" = "$HEAD_VERSION" ]; then
+            echo "Version unchanged ($HEAD_VERSION); this PR won't trigger a release."
+            exit 0
+          fi
+          echo "Version bumped $BASE_VERSION -> $HEAD_VERSION; checking for release notes..."
+          # kacl-cli's 'get' errors out (rather than printing nothing) when the
+          # section has no subsections at all, so treat any failure as "empty".
+          if ! NOTES="$(uvx --from python-kacl==0.7.3 kacl-cli get unreleased --no-header 2>/dev/null)" || [ -z "$NOTES" ]; then
+            echo "::error::packages/kernelkit-pytorch/pyproject.toml is bumped to ${HEAD_VERSION}, but CHANGELOG.md has no content under '## [Unreleased]'. Merging as-is will bump the version with an empty changelog and fail release.yml after merge. Add release notes under '## [Unreleased]' first."
+            exit 1
+          fi
+          echo "Notes found under [Unreleased]."
+
+  torch-floor:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check torch floor is consistent
+        run: scripts/lint.sh torch-floor
+
+      - name: Check packaged license copies
+        run: scripts/lint.sh license-copies
+
+  clang-format:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # uv package manager
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+     # Clang-format
+      - name: Check C++/CUDA formatting
+        run: scripts/lint.sh clang-format

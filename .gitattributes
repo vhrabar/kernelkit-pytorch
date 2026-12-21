@@ -1,0 +1,11 @@
+*.py text eol=lf
+*.cu text eol=lf
+*.cpp text eol=lf
+*.cuh text eol=lf
+*.hpp text eol=lf
+
+*.hip text eol=lf linguist-language=HIP
+*.hip.h text eol=lf linguist-language=HIP
+
+benchmarks/** -linguist-detectable
+tests/** -linguist-detectable

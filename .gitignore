@@ -1,0 +1,90 @@
+# -------------------------
+# Python
+# -------------------------
+
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+# Python build
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# pip
+pip-wheel-metadata/
+
+# virtual environments
+.venv/
+
+# pytest
+.pytest_cache/
+
+# Ruff / linters
+.ruff_cache/
+
+# -------------------------
+# CUDA / C++ build outputs
+# -------------------------
+
+*.o
+*.obj
+*.a
+*.out
+*.ptx
+*.cubin
+*.fatbin
+
+# compiled extensions
+*.so
+
+# CMake
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+
+
+
+# -------------------------
+# Editor / IDE
+# -------------------------
+
+.vscode/
+.idea/
+# .run/ holds shared run configurations and is tracked; .idea/ is per-developer workspace state.
+
+# -------------------------
+# kernel-builder generated
+# -------------------------
+
+packages/kernelkit-pytorch/torch-ext/registration.h
+packages/kernelkit-pytorch/torch-ext/kernelkit/_ops.py
+
+# -------------------------
+# GitHub Actions artifacts
+# -------------------------
+
+artifacts/
+
+# -------------------------
+# Datasets
+# -------------------------
+
+/data/
+
+# -------------------------
+# Profilers
+# -------------------------
+
+*.nsys-rep
+*.ncu-rep
+
+# -------------------------
+# Docs
+# -------------------------
+
+docs/.venv-docs/
+docs/_build/

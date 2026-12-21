@@ -1,0 +1,6 @@
+#ifndef KERNELKIT_CUDA_DEVICE_RUNTIME_H
+#define KERNELKIT_CUDA_DEVICE_RUNTIME_H
+
+#include <cuda_runtime.h>
+
+#endif // KERNELKIT_CUDA_DEVICE_RUNTIME_H

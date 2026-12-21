@@ -1,0 +1,104 @@
+[general]
+name = "kernelkit"
+version = 1
+edition = 6
+license = "MIT"
+backends = [
+    "cuda",
+    "rocm",
+    "cpu",
+]
+
+[general.hub]
+repo-id = "vhrabar/kernelkit"
+
+[torch]
+pyext = [
+    "py",
+    "pyi",
+    "json",
+    "txt",
+]
+src = [
+    "torch-ext/torch_binding.cpp",
+    "torch-ext/torch_binding.h",
+]
+
+[torch.stable-abi]
+cpu = "2.13"
+cuda = "2.13"
+rocm = "2.13"
+
+[kernel.cpu]
+language = "cpp-cpu"
+depends = ["torch"]
+src = [
+    "csrc/distance_checks.h",
+    "csrc/ops.h",
+    "csrc/compat/check.h",
+    "csrc/compat/grain_size.h",
+    "csrc/cpu/distance/pairwise_l1.cpp",
+]
+
+[kernel.cuda]
+language = "cpp-cuda"
+depends = ["torch"]
+src = [
+    "csrc/distance_checks.h",
+    "csrc/ops.h",
+    "csrc/compat/acc_type.h",
+    "csrc/compat/atomic.cuh",
+    "csrc/compat/check.h",
+    "csrc/compat/grain_size.h",
+    "csrc/cuda/utils/backend.cpp",
+    "csrc/cuda/utils/device_runtime.h",
+    "csrc/cuda/utils/driver.cpp",
+    "csrc/cuda/utils/driver.h",
+    "csrc/cuda/utils/linked_kernels.cpp",
+    "csrc/cuda/utils/shuffle.cuh",
+    "csrc/gpu/distance/entry_points.h",
+    "csrc/gpu/distance/pairwise_l1.cpp",
+    "csrc/gpu/distance/pairwise_l1_kernels.cu",
+    "csrc/gpu/entry_points.h",
+    "csrc/gpu/kernel_files.h",
+    "csrc/gpu/utils/backend.h",
+    "csrc/gpu/utils/declarations.h",
+    "csrc/gpu/utils/device_runtime.h",
+    "csrc/gpu/utils/launch.h",
+    "csrc/gpu/utils/linked_kernels.cpp",
+    "csrc/gpu/utils/linked_kernels.h",
+    "csrc/gpu/utils/shuffle.cuh",
+    "csrc/gpu/utils/smem.h",
+]
+
+[kernel.rocm]
+language = "cpp-rocm"
+depends = ["torch"]
+hip-flags = ["-std=c++20"]
+src = [
+    "csrc/distance_checks.h",
+    "csrc/ops.h",
+    "csrc/compat/acc_type.h",
+    "csrc/compat/atomic.cuh",
+    "csrc/compat/check.h",
+    "csrc/compat/grain_size.h",
+    "csrc/gpu/distance/entry_points.h",
+    "csrc/gpu/distance/pairwise_l1.cpp",
+    "csrc/gpu/distance/pairwise_l1_kernels.cu",
+    "csrc/gpu/entry_points.h",
+    "csrc/gpu/kernel_files.h",
+    "csrc/gpu/utils/backend.h",
+    "csrc/gpu/utils/declarations.h",
+    "csrc/gpu/utils/device_runtime.h",
+    "csrc/gpu/utils/launch.h",
+    "csrc/gpu/utils/linked_kernels.cpp",
+    "csrc/gpu/utils/linked_kernels.h",
+    "csrc/gpu/utils/shuffle.cuh",
+    "csrc/gpu/utils/smem.h",
+    "csrc/rocm/utils/backend.cpp",
+    "csrc/rocm/utils/device_runtime.hip.h",
+    "csrc/rocm/utils/linked_kernels.cpp",
+    "csrc/rocm/utils/runtime.cpp",
+    "csrc/rocm/utils/runtime.hip.h",
+    "csrc/rocm/utils/shuffle.hip.h",
+]
