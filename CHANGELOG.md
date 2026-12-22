@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The wheel ships a C++ header, `kernelkit/ops.h`, to call the operators from other C++ and CUDA extensions; `kernelkit.get_include()` returns its include directory.
+
 ## [0.0.1] - 2026-12-21
 
 ### Added

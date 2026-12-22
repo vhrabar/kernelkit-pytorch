@@ -4,6 +4,8 @@ Smoke tests: the package imports, loads its compiled libraries and exposes the A
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import torch
 
 import kernelkit
@@ -29,3 +31,9 @@ def test_the_base_library_is_loaded() -> None:
     path = _cmake_ops._find_library("_C")
     assert path is not None
     assert path in torch.ops.loaded_libraries
+
+
+def test_the_public_header_is_installed_and_covers_every_op() -> None:
+    header = (Path(kernelkit.get_include()) / "kernelkit" / "ops.h").read_text()
+    for op in _cmake_ops._OPS:
+        assert f'"kernelkit::{op}"' in header, op

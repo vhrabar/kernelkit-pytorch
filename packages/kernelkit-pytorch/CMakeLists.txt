@@ -150,6 +150,7 @@ set(_kernelkit_targets _C)
 
 # Headers are listed only so IDEs index them; they are not compiled on their own.
 set(_kernelkit_headers
+        include/kernelkit/ops.h
         csrc/distance_checks.h
         csrc/ops.h
         torch-ext/torch_binding.h
@@ -216,3 +217,5 @@ endforeach()
 # On Windows the .dll is a RUNTIME artifact, which would otherwise land in bin/ outside the package.
 install(TARGETS ${_kernelkit_targets} LIBRARY DESTINATION kernelkit RUNTIME DESTINATION kernelkit)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/_build_info.py" DESTINATION kernelkit)
+# The public C++ headers; kernelkit.get_include() returns this directory
+install(DIRECTORY include/ DESTINATION kernelkit/include FILES_MATCHING PATTERN "*.h")
