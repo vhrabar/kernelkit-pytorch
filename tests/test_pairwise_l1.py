@@ -22,6 +22,9 @@ SHAPES = [
     pytest.param((2, 300, 260), id="few-large-items"),
     pytest.param((1, 600, 3), id="many-tokens"),
     pytest.param((2, 2, 1000), id="long-tokens"),
+    pytest.param((64, 40, 32), id="warp-rows-shared"),
+    pytest.param((2, 70, 96), id="warp-rows-global"),
+    pytest.param((2, 5, 256), id="few-tokens"),
 ]
 DTYPES = [torch.float32, torch.float64]
 

@@ -44,6 +44,27 @@ const PairwiseL1Kernels<scalar_t>& pairwise_l1_kernels();
     }
 KERNELKIT_PAIRWISE_L1_FOR_EACH_DTYPE(KERNELKIT_PAIRWISE_L1_TABLE)
 
+#if defined(KERNELKIT_CUDA_BACKEND)
+/// The float32 forward kernels that compute 32 distances per warp, in the order the entry points list them.
+struct PairwiseL1RowsKernels {
+    Kernel<PairwiseL1ForwardFn<float>> shared;
+    Kernel<PairwiseL1ForwardFn<float>> global;
+};
+
+const PairwiseL1RowsKernels& pairwise_l1_rows_kernels() {
+    static const PairwiseL1RowsKernels kernels = [] {
+        const Library library = kernel_library(KernelFile::kPairwiseL1);
+        return PairwiseL1RowsKernels{KERNELKIT_PAIRWISE_L1_ROWS_ENTRY_POINTS(KERNELKIT_PAIRWISE_L1_GET)};
+    }();
+    return kernels;
+}
+
+/// Whether those are the faster ones: only for a multiple of 32 values per token, and not for tiny items.
+constexpr bool use_rows_kernels(const int64_t N, const int64_t M) {
+    return M % 32 == 0 && N >= 16 && N * M > 512;
+}
+#endif
+
 /**
  * Fewest items the shared-memory kernels are used for. They run one block per item, so a small batch leaves most of the
  * GPU idle; from about one item per compute unit on they match the global-memory forward and beat the backward.
@@ -90,6 +111,16 @@ Tensor pairwise_l1(const Tensor& input) {
     const torch::stable::accelerator::DeviceGuard device_guard(device);
     const ContextGuard context_guard(device);
     const Stream stream = current_stream(device);
+
+#if defined(KERNELKIT_CUDA_BACKEND)
+    if (p.scalar_type() == torch::headeronly::ScalarType::Float && use_rows_kernels(N, M)) {
+        const auto& kernels = pairwise_l1_rows_kernels();
+        const int64_t work = N * ((N + 31) / 32 * 32);
+        launch_items<float>(kernels.shared, kernels.global, B, N * M, work, stream, p.const_data_ptr<float>(),
+                            d.mutable_data_ptr<float>(), N, M);
+        return d;
+    }
+#endif
 
     const auto run = [&]<typename scalar_t>() {
         const auto& kernels = pairwise_l1_kernels<scalar_t>();

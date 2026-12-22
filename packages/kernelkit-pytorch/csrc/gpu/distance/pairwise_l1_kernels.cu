@@ -1,6 +1,10 @@
 #include <gpu/distance/entry_points.h>
 #include <gpu/utils/device_runtime.h>
 
+#if defined(KERNELKIT_CUDA_BACKEND)
+#include <kernelkit/cuda/l1_tile.cuh>
+#endif
+
 #include <cstdint>
 #include <type_traits>
 
@@ -68,6 +72,58 @@ __device__ __forceinline__ void forward_kernel(const scalar_t* __restrict__ p, s
         out[j * N + i] = sum;
     }
 }
+
+#if defined(KERNELKIT_CUDA_BACKEND)
+/**
+ * The same distances as @ref forward_kernel in float32, but 32 per warp instead of one per thread.
+ *
+ * With a multiple of 32 values per token, neighbouring threads of forward_kernel read from the same memory bank.
+ */
+template <bool kShared>
+__device__ __forceinline__ void forward_rows_kernel(const float* __restrict__ p, float* __restrict__ d,
+                                                    const int64_t N_, const int64_t M_, const unsigned int block_y0) {
+    using idx_t = index_t<kShared>;
+    extern __shared__ __align__(sizeof(double)) unsigned char smem_raw[];
+    const auto N = static_cast<idx_t>(N_);
+    const auto M = static_cast<idx_t>(M_);
+    const int64_t item = static_cast<int64_t>(block_y0) + blockIdx.y;
+    const float* tokens = p + item * N_ * M_;
+    float* out = d + item * N_ * N_;
+
+    // One task per token i and group of 32 tokens j.
+    const unsigned int lane = threadIdx.x % 32;
+    const idx_t groups = (N + 31) / 32;
+    const idx_t tasks = N * groups;
+    idx_t first = threadIdx.x / 32;
+    idx_t step = blockDim.x / 32;
+    if constexpr (kShared) {
+        auto* s = reinterpret_cast<float*>(smem_raw);
+        for (int e = threadIdx.x; e < N * M; e += blockDim.x) {
+            s[e] = tokens[e];
+        }
+        __syncthreads();
+        tokens = s;
+    } else {
+        first += static_cast<idx_t>(blockIdx.x) * step;
+        step = tasks;
+    }
+
+    for (idx_t task = first; task < tasks; task += step) {
+        const idx_t i = task / groups;
+        const idx_t j0 = task % groups * 32;
+        if (j0 + 32 <= i) {
+            continue;
+        }
+        const int count = N - j0 < 32 ? static_cast<int>(N - j0) : 32;
+        const float sum = cuda::detail::l1_row<1>(tokens + i * M, tokens + j0 * M, count, M, lane);
+        const idx_t j = j0 + lane;
+        if (j >= i && j < N) {
+            out[i * N + j] = sum;
+            out[j * N + i] = sum;
+        }
+    }
+}
+#endif
 
 /**
  * Backward of @ref forward_kernel: o[i,c] = sum_j (g[i,j] + g[j,i]) * sign(p[i,c] - p[j,c]), with sign(0) = 0.
@@ -145,6 +201,17 @@ __device__ __forceinline__ void backward_kernel(const scalar_t* __restrict__ p, 
     KERNELKIT_PAIRWISE_L1_DEFINE(global, false, scalar_t, suffix)
 KERNELKIT_PAIRWISE_L1_FOR_EACH_DTYPE(KERNELKIT_PAIRWISE_L1_DEFINE_FOR_DTYPE)
 
+#if defined(KERNELKIT_CUDA_BACKEND)
+#define KERNELKIT_PAIRWISE_L1_DEFINE_ROWS(form, kShared)                                                               \
+    extern "C" __global__ void kernelkit_pairwise_l1_rows_##form##_f32(                                                \
+        const float* __restrict__ p, float* __restrict__ d, const int64_t N, const int64_t M,                          \
+        const unsigned int /*block_z0*/, const unsigned int block_y0) {                                                \
+        forward_rows_kernel<kShared>(p, d, N, M, block_y0);                                                            \
+    }
+KERNELKIT_PAIRWISE_L1_DEFINE_ROWS(shared, true)
+KERNELKIT_PAIRWISE_L1_DEFINE_ROWS(global, false)
+#endif
+
 // The launch is checked against the aliases only, so check the aliases against the definitions. Not on MSVC, where the
 // type of an extern "C" __global__ function does not compare equal even when the parameters match.
 #if !defined(_MSC_VER)
@@ -153,6 +220,9 @@ KERNELKIT_PAIRWISE_L1_FOR_EACH_DTYPE(KERNELKIT_PAIRWISE_L1_DEFINE_FOR_DTYPE)
 #define KERNELKIT_PAIRWISE_L1_CHECK_FOR_DTYPE(scalar_t, suffix)                                                        \
     KERNELKIT_PAIRWISE_L1_ENTRY_POINTS(KERNELKIT_PAIRWISE_L1_CHECK, scalar_t, suffix)
 KERNELKIT_PAIRWISE_L1_FOR_EACH_DTYPE(KERNELKIT_PAIRWISE_L1_CHECK_FOR_DTYPE)
+#if defined(KERNELKIT_CUDA_BACKEND)
+KERNELKIT_PAIRWISE_L1_ROWS_ENTRY_POINTS(KERNELKIT_PAIRWISE_L1_CHECK)
+#endif
 #endif
 
 } // namespace kernelkit

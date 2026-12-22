@@ -7,9 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ## [Unreleased]
 
 ### Added
-
 - The wheel ships a C++ header, `kernelkit/ops.h`, to call the operators from other C++ and CUDA extensions; `kernelkit.get_include()` returns its include directory.
 - The wheel ships a CUDA device header, `kernelkit/cuda/l1_tile.cuh`: L1 distances between two tiles in shared memory, with their backward, to inline into other kernels.
+
+### Changed
+
+- `pairwise_l1`: faster `float32` forward on CUDA for items of 16 or more tokens with a multiple of 32 values
 
 ## [0.0.1] - 2026-12-21
 

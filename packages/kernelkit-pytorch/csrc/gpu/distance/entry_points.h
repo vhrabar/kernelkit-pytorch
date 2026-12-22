@@ -35,4 +35,11 @@ using PairwiseL1BackwardFn = void(const scalar_t*, const scalar_t*, scalar_t*, i
     X(kPairwiseL1, kernelkit_pairwise_l1_backward_shared_##suffix, PairwiseL1BackwardFn<scalar_t>)                     \
     X(kPairwiseL1, kernelkit_pairwise_l1_backward_global_##suffix, PairwiseL1BackwardFn<scalar_t>)
 
+/**
+ * The float32 forward kernels that compute 32 distances per warp.
+ */
+#define KERNELKIT_PAIRWISE_L1_ROWS_ENTRY_POINTS(X)                                                                     \
+    X(kPairwiseL1, kernelkit_pairwise_l1_rows_shared_f32, PairwiseL1ForwardFn<float>)                                  \
+    X(kPairwiseL1, kernelkit_pairwise_l1_rows_global_f32, PairwiseL1ForwardFn<float>)
+
 #endif // KERNELKIT_GPU_DISTANCE_ENTRY_POINTS_H

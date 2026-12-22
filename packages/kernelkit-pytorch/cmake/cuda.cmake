@@ -34,6 +34,7 @@ foreach(_file IN LISTS KERNELKIT_KERNEL_FILES)
         target_compile_definitions(${_fatbin_target} PRIVATE C10_USING_CUSTOM_GENERATED_MACROS)
     endif()
     kernelkit_compile_settings(${_fatbin_target})
+    target_compile_definitions(${_fatbin_target} PRIVATE KERNELKIT_CUDA_BACKEND)
 
     set(_header "${_kernelkit_generated_dir}/${_kernels}_fatbin.h")
     add_custom_command(
@@ -65,6 +66,7 @@ add_library(_C_cuda SHARED
 )
 target_include_directories(_C_cuda PRIVATE "${_kernelkit_generated_dir}")
 kernelkit_compile_settings(_C_cuda)
+target_compile_definitions(_C_cuda PRIVATE KERNELKIT_CUDA_BACKEND)
 target_include_directories(_C_cuda PRIVATE ${CUDAToolkit_INCLUDE_DIRS})
 target_link_libraries(_C_cuda PRIVATE "${KERNELKIT_TORCH_CPU_LIBRARY}" ${CMAKE_DL_LIBS})
 

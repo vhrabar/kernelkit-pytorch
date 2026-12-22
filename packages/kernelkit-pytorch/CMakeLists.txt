@@ -115,6 +115,7 @@ function(kernelkit_compile_settings target)
 
     target_include_directories(${target} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/csrc
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
             ${CMAKE_CURRENT_SOURCE_DIR}/csrc/compat
             ${TORCH_INCLUDE_DIRS}
     )
