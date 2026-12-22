@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Added
 
 - The wheel ships a C++ header, `kernelkit/ops.h`, to call the operators from other C++ and CUDA extensions; `kernelkit.get_include()` returns its include directory.
+- The wheel ships a CUDA device header, `kernelkit/cuda/l1_tile.cuh`: L1 distances between two tiles in shared memory, with their backward, to inline into other kernels.
 
 ## [0.0.1] - 2026-12-21
 

@@ -19,10 +19,11 @@ except PackageNotFoundError:
 
 def get_include() -> str:
     """
-    Directory to add to a C++ or CUDA build's include path, for ``#include <kernelkit/ops.h>``.
+    Directory to add to a C++ or CUDA build's include path. No header needs a library to link.
 
-    The header calls the operators through the torch dispatcher, so there is no library to link; ``import kernelkit``
-    has to run before the first call.
+    ``kernelkit/ops.h`` calls the operators through the torch dispatcher; ``import kernelkit`` has to run before the
+    first call. ``kernelkit/cuda/l1_tile.cuh`` is CUDA device code to inline into other kernels, which then do not need
+    KernelKit at run time.
     """
     # An editable install keeps the installed files in a second directory of the package path
     for pkg_dir in __path__:
